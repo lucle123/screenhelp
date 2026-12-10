@@ -78,20 +78,10 @@ object OverlayResult {
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
-                    // MathJax is loaded asynchronously. Explicitly typeset after the page
-                    // and the MathJax script are ready, so formulas are not left as raw LaTeX.
-                    view.evaluateJavascript(
-                        """
-                        (function waitForMathJax() {
-                            if (window.MathJax && window.MathJax.typesetPromise) {
-                                window.MathJax.typesetPromise().catch(function(e) {});
-                            } else {
-                                setTimeout(waitForMathJax, 150);
-                            }
-                        })();
-                        """.trimIndent(),
-                        null
-                    )
+                    // MathJax is loaded asynchronously. Re-typeset after the page and
+                    // MathJax have had time to initialize. This fixes formulas that were
+                    // previously left as raw \( ... \) / \[ ... \].
+                    typesetWhenReady(view, 0)
                 }
             }
         }
@@ -140,23 +130,27 @@ object OverlayResult {
             "UTF-8",
             null
         )
-        // Re-run after a short delay because the MathJax CDN script is async.
-        view.postDelayed({
-            view.evaluateJavascript(
-                """
-                (function waitForMathJax() {
-                    if (window.MathJax && window.MathJax.typesetPromise) {
-                        window.MathJax.typesetPromise().catch(function(e) {});
-                    } else {
-                        setTimeout(waitForMathJax, 150);
-                    }
-                })();
-                """.trimIndent(),
-                null
-            )
-        }, 500L)
         handler.removeCallbacks(dismissRunnable)
         handler.postDelayed(dismissRunnable, AUTO_DISMISS_MS)
+    }
+
+    private fun typesetWhenReady(view: WebView, attempt: Int) {
+        if (body !== view) return
+        view.evaluateJavascript(
+            """
+            (function() {
+              if (window.MathJax && typeof window.MathJax.typesetPromise === 'function') {
+                window.MathJax.typesetPromise().then(function() { return 'ok'; }).catch(function() { return 'error'; });
+                return 'ready';
+              }
+              return 'waiting';
+            })();
+            """.trimIndent()
+        ) { result ->
+            if (result == "\"waiting\"" && attempt < 40 && body === view) {
+                handler.postDelayed({ typesetWhenReady(view, attempt + 1) }, 500L)
+            }
+        }
     }
 
     fun dismiss() {
@@ -171,13 +165,22 @@ object OverlayResult {
     }
 
     private fun buildHtml(markdown: String): String {
-        val escaped = markdown
+        // Protect math expressions before Markdown/newline conversion. Otherwise a newline
+        // becomes <br> between \[ and \], splitting the delimiter across HTML nodes.
+        val mathExpressions = mutableListOf<String>()
+        val mathPattern = Regex("""(?s)\\\[.*?\\\]|\\\(.*?\\\)|\$\$.*?\$\$""")
+        val protected = markdown.replace(mathPattern) { match ->
+            val index = mathExpressions.size
+            mathExpressions += match.value
+            "MATHBLOCKTOKEN${index}END"
+        }
+
+        val escaped = protected
             .replace("&", "&amp;")
             .replace("<", "&lt;")
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
 
-        // Keep LaTeX delimiters untouched while providing a small Markdown subset.
         var html = escaped
         html = html.replace(Regex("```([\\s\\S]*?)```"), "<pre>$1</pre>")
         html = html.replace(Regex("`([^`]+)`"), "<code>$1</code>")
@@ -189,6 +192,15 @@ object OverlayResult {
         html = html.replace(Regex("\\n{2,}"), "<br><br>")
         html = html.replace("\n", "<br>")
 
+        // Restore each formula as a continuous text node for MathJax to recognize.
+        mathExpressions.forEachIndexed { index, expression ->
+            val safeMath = expression
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            html = html.replace("MATHBLOCKTOKEN${index}END", safeMath)
+        }
+
         return """
             <!doctype html>
             <html>
@@ -196,21 +208,27 @@ object OverlayResult {
               <meta name="viewport" content="width=device-width, initial-scale=1.0">
               <style>
                 body { margin:0; padding:2px 0; background:transparent; color:#ffffff;
-                       font-family: sans-serif; font-size:15px; line-height:1.55; }
+                       font-family:sans-serif; font-size:15px; line-height:1.55; overflow-wrap:anywhere; }
                 strong { color:#7de3ff; }
                 h3 { color:#7de3ff; font-size:16px; margin:8px 0 5px; }
                 .step { margin:4px 0; }
                 pre { white-space:pre-wrap; background:#20252d; padding:8px; border-radius:8px; }
                 code { color:#d9f7ff; }
-                mjx-container { color:#ffffff !important; }
+                mjx-container { color:#ffffff !important; max-width:100%; overflow-x:auto; overflow-y:hidden; }
+                mjx-container[display="true"] { margin:0.7em 0 !important; }
               </style>
               <script>
                 window.MathJax = {
-                  tex: { inlineMath: [['\\\\(', '\\\\)']], displayMath: [['\\\\[', '\\\\]']] },
+                  tex: {
+                    inlineMath: [['\\(', '\\)'], ['$', '$']],
+                    displayMath: [['\\[', '\\]'], ['$$', '$$']],
+                    processEscapes: true
+                  },
+                  startup: { typeset: false },
                   svg: { fontCache: 'global' }
                 };
               </script>
-              <script async src="$MATHJAX_URL"></script>
+              <script src="$MATHJAX_URL"></script>
             </head>
             <body>$html</body>
             </html>

@@ -22,3 +22,6 @@ The app uses the Gemini Developer API with `gemini-3.8-flash` and sends the scre
 - This is a personal/testing MVP. Do not ship a shared developer API key inside a public APK.
 - Android requires the user's explicit MediaProjection confirmation before screen capture. The session stays alive while Screen Help is on (Android shows its screen-sharing indicator), because on Android 14+ the permission is single-use.
 - The app does not read the screen continuously; the capture display is paused and a frame is taken only after HELP is pressed.
+
+
+LaTeX rendering: the floating result uses Android WebView + MathJax from jsDelivr. Keep an active internet connection while formulas load. Supported delimiters: `\( ... \)`, `\[ ... \]`, `$ ... $`, and `$$ ... $$`.
