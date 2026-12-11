@@ -96,7 +96,7 @@ object OverlayResult {
         }
         val scroll = MaxHeightScrollView(context, (metrics.heightPixels * 0.45f).toInt()).apply {
             isFillViewport = false
-            addView(textView, ScrollView.LayoutParams(
+            addView(textView, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ))
