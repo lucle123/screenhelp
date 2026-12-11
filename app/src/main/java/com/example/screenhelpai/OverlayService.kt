@@ -160,7 +160,7 @@ class OverlayService : Service() {
 
             val bitmap = cap.capture()
             showBubble() // the frame is already taken, so the bubble can come back right away
-            OverlayResult.show(this, "Analyzing…")
+            OverlayResult.show(this, "Analyzing…", loading = true)
 
             val jpeg = withContext(Dispatchers.Default) {
                 bitmap.toJpeg().also { bitmap.recycle() }
@@ -168,7 +168,7 @@ class OverlayService : Service() {
             val answer = GeminiClient.solve(apiKey, jpeg) { partial ->
                 mainHandler.post { OverlayResult.update(partial) }
             }
-            OverlayResult.update(answer)
+            OverlayResult.complete(answer)
             notifyResult(GeminiClient.plain(answer))
         } catch (e: CancellationException) {
             throw e
@@ -178,7 +178,7 @@ class OverlayService : Service() {
                 is IOException -> "Could not reach Gemini: ${e.message ?: "unknown error"}"
                 else -> e.message ?: "Something went wrong while capturing the screen."
             }
-            OverlayResult.show(this, message)
+            OverlayResult.show(this, message, loading = false)
             notifyResult(message)
         } finally {
             showBubble() // never leave the user without a bubble

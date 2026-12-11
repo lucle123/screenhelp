@@ -24,4 +24,4 @@ The app uses the Gemini Developer API with `gemini-3.8-flash` and sends the scre
 - The app does not read the screen continuously; the capture display is paused and a frame is taken only after HELP is pressed.
 
 
-LaTeX rendering: the floating result uses Android WebView + MathJax from jsDelivr. Keep an active internet connection while formulas load. Supported delimiters: `\( ... \)`, `\[ ... \]`, `$ ... $`, and `$$ ... $$`.
+LaTeX rendering: the floating result uses native Android text rendering with Markwon + JLatexMath (no WebView and no remote MathJax download). Gemini's `\( ... \)` inline and `\[ ... \]` display delimiters are normalized to the syntax expected by the renderer. Incomplete formulas are held back during streaming instead of being shown as raw LaTeX. A small rounded progress indicator runs at the bottom of the answer card while Gemini is processing and stops when the final answer arrives.
