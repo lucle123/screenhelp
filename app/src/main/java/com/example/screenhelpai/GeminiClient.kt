@@ -40,12 +40,12 @@ object GeminiClient {
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     // One client for the whole process: connection pool + TLS session are reused between taps.
-    // The default 10 s read timeout was too short for a model that thinks before answering.
+    // Streaming may pause while Gemini analyzes an image; allow a longer idle-read window.
     private val http: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
-        .callTimeout(150, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(240, TimeUnit.SECONDS)
+        .callTimeout(360, TimeUnit.SECONDS)
         .build()
 
     private val PROMPT = """

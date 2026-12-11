@@ -1,5 +1,6 @@
 package com.example.screenhelpai
 
+import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
@@ -11,38 +12,55 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.webkit.WebSettings
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import io.noties.markwon.Markwon
+import io.noties.markwon.inlineparser.MarkwonInlineParserPlugin
+import io.noties.markwon.ext.latex.JLatexMathPlugin
+import java.util.concurrent.Executors
 import kotlin.math.min
 
-/**
- * Floating answer card.
- *
- * The answer is rendered in a WebView so Markdown and LaTeX are readable on Android.
- * MathJax renders \(...\) and \[...\] formulas. The notification still uses plain text.
- */
+/** Floating answer card. LaTeX is rendered natively; no WebView or network-loaded renderer. */
 object OverlayResult {
     private const val AUTO_DISMISS_MS = 120_000L
-    private const val MATHJAX_URL = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"
+    private const val STREAM_RENDER_INTERVAL_MS = 300L
 
     private val handler = Handler(Looper.getMainLooper())
     private val dismissRunnable = Runnable { dismiss() }
 
     private var windowManager: WindowManager? = null
     private var card: View? = null
-    private var body: WebView? = null
+    private var body: TextView? = null
+    private var scrollView: ScrollView? = null
+    private var renderer: Markwon? = null
+    // One background worker avoids the cached thread pool growing during repeated formula updates.
+    private val latexExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ScreenHelp-LaTeX").apply { isDaemon = true }
+    }
+    private var pendingMarkdown: String = ""
+    private var lastRenderedMarkdown: String = ""
 
-    fun show(context: android.content.Context, message: String) {
+    // Throttle expensive Markdown/LaTeX layout while still showing the answer progressively.
+    // A single queued render always uses the newest text received from the stream.
+    private val renderRunnable = Runnable {
+        val view = body ?: return@Runnable
+        val source = pendingMarkdown
+        if (source == lastRenderedMarkdown) return@Runnable
+        lastRenderedMarkdown = source
+        renderer?.setMarkdown(view, toMarkwonMarkdown(source))
+        scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    fun show(context: Context, message: String) {
         if (card != null) {
             update(message)
             return
         }
         if (!Settings.canDrawOverlays(context)) return
 
-        val wm = context.getSystemService(android.content.Context.WINDOW_SERVICE) as WindowManager
+        val appContext = context.applicationContext
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val metrics = context.resources.displayMetrics
         fun dp(value: Int) = (value * metrics.density).toInt()
 
@@ -67,29 +85,22 @@ object OverlayResult {
             addView(close)
         }
 
-        val web = WebView(context).apply {
-            settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
-            settings.cacheMode = WebSettings.LOAD_DEFAULT
-            settings.textZoom = 100
-            setBackgroundColor(Color.TRANSPARENT)
-            isVerticalScrollBarEnabled = true
-            isHorizontalScrollBarEnabled = false
-            webViewClient = object : WebViewClient() {
-                override fun onPageFinished(view: WebView, url: String?) {
-                    super.onPageFinished(view, url)
-                    // MathJax is loaded asynchronously. Re-typeset after the page and
-                    // MathJax have had time to initialize. This fixes formulas that were
-                    // previously left as raw \( ... \) / \[ ... \].
-                    typesetWhenReady(view, 0)
-                }
-            }
+        val textView = TextView(context).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setLineSpacing(0f, 1.1f)
+            setTextIsSelectable(true)
+            // Prevent long unbroken text/URLs from widening the overlay.
+            breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
+            hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
         }
-        val maxHeight = (metrics.heightPixels * 0.55f).toInt()
-        web.layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            maxHeight
-        )
+        val scroll = MaxHeightScrollView(context, (metrics.heightPixels * 0.45f).toInt()).apply {
+            isFillViewport = false
+            addView(textView, ScrollView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ))
+        }
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,11 +110,11 @@ object OverlayResult {
                 cornerRadius = dp(16).toFloat()
             }
             addView(header)
-            addView(web)
+            addView(scroll)
         }
 
         val params = WindowManager.LayoutParams(
-            min(metrics.widthPixels - dp(24), dp(520)),
+            min(metrics.widthPixels - dp(24), dp(480)),
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
@@ -116,122 +127,70 @@ object OverlayResult {
         if (runCatching { wm.addView(root, params) }.isSuccess) {
             windowManager = wm
             card = root
-            body = web
-            update(message)
+            body = textView
+            scrollView = scroll
+            // Keep one renderer for the life of the process; it uses Android TextView drawables.
+            if (renderer == null) {
+                val latexTextSizePx = 15f * metrics.scaledDensity
+                renderer = Markwon.builder(appContext)
+                    .usePlugin(MarkwonInlineParserPlugin.create())
+                    .usePlugin(JLatexMathPlugin.create(latexTextSizePx) { builder ->
+                        builder.inlinesEnabled(true)
+                        builder.blocksEnabled(true)
+                        builder.executorService(latexExecutor)
+                        builder.theme().textColor(Color.WHITE)
+                        builder.theme().blockFitCanvas(true)
+                    })
+                    .build()
+            }
+            pendingMarkdown = message
+            lastRenderedMarkdown = ""
+            renderRunnable.run()
+            handler.postDelayed(dismissRunnable, AUTO_DISMISS_MS)
         }
     }
 
     fun update(message: String) {
-        val view = body ?: return
-        view.loadDataWithBaseURL(
-            "https://screenhelp.local/",
-            buildHtml(message),
-            "text/html",
-            "UTF-8",
-            null
-        )
+        if (body == null) return
+        pendingMarkdown = message
+        if (!handler.hasCallbacks(renderRunnable)) {
+            handler.postDelayed(renderRunnable, STREAM_RENDER_INTERVAL_MS)
+        }
         handler.removeCallbacks(dismissRunnable)
         handler.postDelayed(dismissRunnable, AUTO_DISMISS_MS)
     }
 
-    private fun typesetWhenReady(view: WebView, attempt: Int) {
-        if (body !== view) return
-        view.evaluateJavascript(
-            """
-            (function() {
-              if (window.MathJax && typeof window.MathJax.typesetPromise === 'function') {
-                window.MathJax.typesetPromise().then(function() { return 'ok'; }).catch(function() { return 'error'; });
-                return 'ready';
-              }
-              return 'waiting';
-            })();
-            """.trimIndent()
-        ) { result ->
-            if (result == "\"waiting\"" && attempt < 40 && body === view) {
-                handler.postDelayed({ typesetWhenReady(view, attempt + 1) }, 500L)
-            }
-        }
-    }
-
     fun dismiss() {
         handler.removeCallbacks(dismissRunnable)
+        handler.removeCallbacks(renderRunnable)
         val view = card
         if (view != null) runCatching { windowManager?.removeView(view) }
-        body?.stopLoading()
-        body?.destroy()
         card = null
         body = null
+        scrollView = null
         windowManager = null
+        pendingMarkdown = ""
+        lastRenderedMarkdown = ""
     }
 
-    private fun buildHtml(markdown: String): String {
-        // Protect math expressions before Markdown/newline conversion. Otherwise a newline
-        // becomes <br> between \[ and \], splitting the delimiter across HTML nodes.
-        val mathExpressions = mutableListOf<String>()
-        val mathPattern = Regex("""(?s)\\\[.*?\\\]|\\\(.*?\\\)|\$\$.*?\$\$""")
-        val protected = markdown.replace(mathPattern) { match ->
-            val index = mathExpressions.size
-            mathExpressions += match.value
-            "MATHBLOCKTOKEN${index}END"
+    /** Convert the model's standard LaTeX delimiters to Markwon's native JLatexMath syntax. */
+    private fun toMarkwonMarkdown(source: String): String {
+        val display = Regex("""\\\[(?s)(.*?)\\\]""")
+        val inline = Regex("""\\\((.*?)\\\)""")
+        return display.replace(source) { match ->
+            "\n\$\$\n${match.groupValues[1].trim()}\n\$\$\n"
+        }.let { converted ->
+            inline.replace(converted) { match -> "\$\$${match.groupValues[1]}\$\$" }
         }
+    }
 
-        val escaped = protected
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-
-        var html = escaped
-        html = html.replace(Regex("```([\\s\\S]*?)```"), "<pre>$1</pre>")
-        html = html.replace(Regex("`([^`]+)`"), "<code>$1</code>")
-        html = html.replace(Regex("\\*\\*([^*]+)\\*\\*"), "<strong>$1</strong>")
-        html = html.replace(Regex("__([^_]+)__"), "<strong>$1</strong>")
-        html = html.replace(Regex("(?m)^#{1,6}\\s+(.+)$"), "<h3>$1</h3>")
-        html = html.replace(Regex("(?m)^\\s*[-*]\\s+(.+)$"), "• $1")
-        html = html.replace(Regex("(?m)^\\s*\\d+\\.\\s+(.+)$"), "<div class=step>$1</div>")
-        html = html.replace(Regex("\\n{2,}"), "<br><br>")
-        html = html.replace("\n", "<br>")
-
-        // Restore each formula as a continuous text node for MathJax to recognize.
-        mathExpressions.forEachIndexed { index, expression ->
-            val safeMath = expression
-                .replace("&", "&amp;")
-                .replace("<", "&lt;")
-                .replace(">", "&gt;")
-            html = html.replace("MATHBLOCKTOKEN${index}END", safeMath)
+    /** ScrollView that never grows past [maxHeightPx], so long answers scroll instead of overflowing. */
+    private class MaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(
+                widthMeasureSpec,
+                View.MeasureSpec.makeMeasureSpec(maxHeightPx, View.MeasureSpec.AT_MOST)
+            )
         }
-
-        return """
-            <!doctype html>
-            <html>
-            <head>
-              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-              <style>
-                body { margin:0; padding:2px 0; background:transparent; color:#ffffff;
-                       font-family:sans-serif; font-size:15px; line-height:1.55; overflow-wrap:anywhere; }
-                strong { color:#7de3ff; }
-                h3 { color:#7de3ff; font-size:16px; margin:8px 0 5px; }
-                .step { margin:4px 0; }
-                pre { white-space:pre-wrap; background:#20252d; padding:8px; border-radius:8px; }
-                code { color:#d9f7ff; }
-                mjx-container { color:#ffffff !important; max-width:100%; overflow-x:auto; overflow-y:hidden; }
-                mjx-container[display="true"] { margin:0.7em 0 !important; }
-              </style>
-              <script>
-                window.MathJax = {
-                  tex: {
-                    inlineMath: [['\\(', '\\)'], ['$', '$']],
-                    displayMath: [['\\[', '\\]'], ['$$', '$$']],
-                    processEscapes: true
-                  },
-                  startup: { typeset: false },
-                  svg: { fontCache: 'global' }
-                };
-              </script>
-              <script src="$MATHJAX_URL"></script>
-            </head>
-            <body>$html</body>
-            </html>
-        """.trimIndent()
     }
 }
