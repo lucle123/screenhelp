@@ -35,7 +35,7 @@ object GeminiClient {
     private const val THINKING_LEVEL = "low"
 
     // Thinking tokens count against maxOutputTokens, so leave plenty of room for the visible answer.
-    private const val MAX_OUTPUT_TOKENS = 8192
+    private const val MAX_OUTPUT_TOKENS = 4096
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
@@ -44,15 +44,15 @@ object GeminiClient {
     private val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
-        .readTimeout(240, TimeUnit.SECONDS)
-        .callTimeout(360, TimeUnit.SECONDS)
+        .readTimeout(180, TimeUnit.SECONDS)
+        .callTimeout(240, TimeUnit.SECONDS)
         .build()
 
     private val PROMPT = """
         You are Screen Help AI. Read the whole screenshot you are given.
         If it contains an exercise or a question, solve it accurately, step by step, in Vietnamese.
         For math and science problems, do not skip important transformations or reasoning.
-        Keep the explanation concise and easy to read on a phone.
+        Keep the explanation concise and easy to read on a phone. Start answering as soon as the solution is clear; avoid unnecessary long introductions or repeated reasoning.
         Number the steps as Bước 1, Bước 2, ... and finish with a clear line: Đáp án: ...
         If the image has no exercise, briefly describe the main content you can see.
         Do not invent content that is hidden or unreadable.
@@ -174,6 +174,7 @@ object GeminiClient {
 
         val text = StringBuilder()
         var finishReason: String? = null
+        var lastPartialAt = 0L
         var blockReason: String? = null
 
         while (true) {
@@ -195,11 +196,17 @@ object GeminiClient {
             val delta = extractText(candidate)
             if (delta.isNotEmpty()) {
                 text.append(delta)
-                onPartial(text.toString())
+                // Avoid flooding the main thread with one UI update per tiny SSE chunk.
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastPartialAt >= 120L || delta.contains('\n')) {
+                    onPartial(text.toString())
+                    lastPartialAt = now
+                }
             }
         }
 
         val result = text.toString().trim()
+        if (result.isNotEmpty()) onPartial(result)
         if (result.isEmpty()) {
             throw GeminiException(
                 when {

@@ -24,7 +24,7 @@ import kotlin.math.min
 /** Floating answer card. LaTeX is rendered natively; no WebView or network-loaded renderer. */
 object OverlayResult {
     private const val AUTO_DISMISS_MS = 120_000L
-    private const val STREAM_RENDER_INTERVAL_MS = 650L
+    private const val STREAM_RENDER_INTERVAL_MS = 500L
 
     private val handler = Handler(Looper.getMainLooper())
     private val dismissRunnable = Runnable { dismiss() }
@@ -48,7 +48,8 @@ object OverlayResult {
         val source = pendingMarkdown
         if (source == lastRenderedMarkdown) return@Runnable
         lastRenderedMarkdown = source
-        renderer?.setMarkdown(view, toMarkwonMarkdown(source))
+        runCatching { renderer?.setMarkdown(view, toMarkwonMarkdown(source)) }
+            .onFailure { view.text = source } // Never lose the answer if a formula is malformed.
         scrollView?.post { scrollView?.fullScroll(View.FOCUS_DOWN) }
     }
 
@@ -65,17 +66,19 @@ object OverlayResult {
         fun dp(value: Int) = (value * metrics.density).toInt()
 
         val title = TextView(context).apply {
-            text = "Screen Help"
-            textSize = 13f
+            text = "SCREEN HELP  /  ANSWER"
+            textSize = 11f
+            letterSpacing = 0.06f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.rgb(125, 227, 255))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val close = TextView(context).apply {
             text = "✕"
-            textSize = 18f
-            setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(4), dp(4), dp(4))
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(190, 204, 220))
+            setPadding(dp(12), dp(2), dp(2), dp(2))
             setOnClickListener { dismiss() }
         }
         val header = LinearLayout(context).apply {
@@ -87,14 +90,16 @@ object OverlayResult {
 
         val textView = TextView(context).apply {
             textSize = 15f
-            setTextColor(Color.WHITE)
-            setLineSpacing(0f, 1.1f)
+            setTextColor(Color.rgb(238, 243, 250))
+            setLineSpacing(dp(2).toFloat(), 1.08f)
             setTextIsSelectable(true)
+            includeFontPadding = true
+            setPadding(0, dp(10), 0, dp(4))
             // Prevent long unbroken text/URLs from widening the overlay.
             breakStrategy = android.text.Layout.BREAK_STRATEGY_HIGH_QUALITY
             hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NORMAL
         }
-        val scroll = MaxHeightScrollView(context, (metrics.heightPixels * 0.45f).toInt()).apply {
+        val scroll = MaxHeightScrollView(context, (metrics.heightPixels * 0.42f).toInt()).apply {
             isFillViewport = false
             addView(textView, ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -104,12 +109,20 @@ object OverlayResult {
 
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(14))
+            setPadding(dp(17), dp(13), dp(17), dp(12))
             background = GradientDrawable().apply {
-                setColor(Color.rgb(30, 34, 40))
-                cornerRadius = dp(16).toFloat()
+                setColor(Color.rgb(24, 30, 39))
+                cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), Color.rgb(54, 72, 91))
             }
-            addView(header)
+            elevation = dp(12).toFloat()
+            addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            val divider = View(context).apply {
+                setBackgroundColor(Color.rgb(53, 67, 83))
+            }
+            addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(9)
+            })
             addView(scroll)
         }
 
@@ -180,21 +193,27 @@ object OverlayResult {
 
     /** Convert the model's standard LaTeX delimiters to Markwon's native JLatexMath syntax. */
     private fun toMarkwonMarkdown(source: String): String {
-        val display = Regex("""\\\[(?s)(.*?)\\\]""")
+        // JLatexMath uses $...$ for inline math and $$...$$ for display math.
+        // Keeping these distinct prevents inline equations from expanding to full-width blocks.
+        val display = Regex("""\\\[(?s:(.*?))\\\]""")
         val inline = Regex("""\\\((.*?)\\\)""")
-        return display.replace(source) { match ->
+        val withBlocks = display.replace(source) { match ->
             "\n\$\$\n${match.groupValues[1].trim()}\n\$\$\n"
-        }.let { converted ->
-            inline.replace(converted) { match -> "\$\$${match.groupValues[1]}\$\$" }
         }
+        return inline.replace(withBlocks) { match -> "\$${match.groupValues[1]}\$" }
     }
 
     /** ScrollView that never grows past [maxHeightPx], so long answers scroll instead of overflowing. */
     private class MaxHeightScrollView(context: Context, private val maxHeightPx: Int) : ScrollView(context) {
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val parentLimit = if (View.MeasureSpec.getMode(heightMeasureSpec) == View.MeasureSpec.UNSPECIFIED) {
+                maxHeightPx
+            } else {
+                min(maxHeightPx, View.MeasureSpec.getSize(heightMeasureSpec))
+            }
             super.onMeasure(
                 widthMeasureSpec,
-                View.MeasureSpec.makeMeasureSpec(maxHeightPx, View.MeasureSpec.AT_MOST)
+                View.MeasureSpec.makeMeasureSpec(parentLimit, View.MeasureSpec.AT_MOST)
             )
         }
     }

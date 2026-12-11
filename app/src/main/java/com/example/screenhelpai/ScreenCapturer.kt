@@ -44,7 +44,7 @@ class ScreenCapturer(
     companion object {
         /** Longest side of the image sent to Gemini. Smaller = faster upload and fewer tokens. */
         const val MAX_SIDE_PX = 1920
-        private const val FRAME_TIMEOUT_MS = 1_000L
+        private const val FRAME_TIMEOUT_MS = 2_000L
     }
 
     private val thread = HandlerThread("screenhelp-capture").apply { start() }
@@ -83,7 +83,13 @@ class ScreenCapturer(
             pendingFrame = frame
             val currentReader = prepare(w, h, dpi)
             try {
-                withTimeoutOrNull(FRAME_TIMEOUT_MS) { frame.await() }
+                val frameReady = withTimeoutOrNull(FRAME_TIMEOUT_MS) {
+                    frame.await()
+                    true
+                } ?: false
+                if (!frameReady) {
+                    throw IllegalStateException("Screen capture timed out. Tap HELP and try again.")
+                }
                 val image = currentReader.acquireLatestImage()
                     ?: throw IllegalStateException("Could not capture the screen. Please try again.")
                 try {
@@ -185,7 +191,7 @@ class ScreenCapturer(
     }
 }
 
-fun Bitmap.toJpeg(quality: Int = 85): ByteArray {
+fun Bitmap.toJpeg(quality: Int = 82): ByteArray {
     val out = ByteArrayOutputStream(256 * 1024)
     compress(Bitmap.CompressFormat.JPEG, quality, out)
     return out.toByteArray()

@@ -14,6 +14,7 @@ import android.provider.Settings
 import android.text.InputType
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -74,111 +75,158 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(22), dp(18), dp(22), dp(24))
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
             setBackgroundColor(Color.rgb(9, 14, 22))
+        }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(22), dp(20), dp(28))
         }
 
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
         }
-        val title = TextView(this).apply {
-            text = "✦  Screen Help"
-            textSize = 24f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+        val titleBlock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
-        overallStatus = TextView(this).apply {
-            text = "Status: ●"
-            textSize = 12f
+        val title = TextView(this).apply {
+            text = "Screen Help"
+            textSize = 26f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(255, 183, 77))
+            setTextColor(Color.WHITE)
+        }
+        val subtitle = TextView(this).apply {
+            text = "Your AI screen assistant"
+            textSize = 13f
+            setTextColor(Color.rgb(145, 163, 184))
+            setPadding(0, dp(3), 0, 0)
+        }
+        titleBlock.addView(title)
+        titleBlock.addView(subtitle)
+        overallStatus = TextView(this).apply {
+            text = "●"
+            textSize = 18f
             gravity = Gravity.CENTER
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            setBackgroundColor(Color.rgb(27, 35, 48))
+            setTextColor(Color.rgb(255, 183, 77))
+            contentDescription = "System status. Tap for details."
+            setPadding(dp(12), dp(8), dp(8), dp(8))
             setOnClickListener { showStatusDialog() }
         }
-        top.addView(title)
+        top.addView(titleBlock)
         top.addView(overallStatus)
-        root.addView(top)
+        content.addView(top)
 
-        val subtitle = TextView(this).apply {
-            text = "AI assistant for anything on your screen"
-            textSize = 14f
-            setTextColor(Color.rgb(150, 165, 184))
-            setPadding(0, dp(8), 0, dp(22))
+        val keyCard = makeCard().apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) }
         }
-        root.addView(subtitle)
-
+        keyCard.addView(sectionLabel("GEMINI API KEY"))
         keyInput = EditText(this).apply {
-            hint = "Gemini API key"
+            hint = "Paste your API key"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
+            textSize = 14f
             setTextColor(Color.WHITE)
-            setHintTextColor(Color.rgb(110, 125, 145))
+            setHintTextColor(Color.rgb(111, 129, 151))
             setPadding(dp(14), dp(12), dp(14), dp(12))
-            setBackgroundColor(Color.rgb(21, 29, 40))
+            background = roundedBackground(Color.rgb(12, 20, 30), dp(10), Color.rgb(54, 72, 91))
             setText(Prefs.apiKey(this@MainActivity))
         }
-        root.addView(keyInput, LinearLayout.LayoutParams(-1, dp(52)))
+        keyCard.addView(keyInput, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(10) })
 
         val save = Button(this).apply {
-            text = "SAVE API KEY"
+            text = "Save API key"
+            isAllCaps = false
+            textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
+            background = roundedBackground(Color.rgb(40, 83, 122), dp(10))
             setOnClickListener { saveKey() }
         }
-        root.addView(save, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(12) })
+        keyCard.addView(save, LinearLayout.LayoutParams(-1, dp(46)).apply { topMargin = dp(10) })
+        content.addView(keyCard)
 
         val start = Button(this).apply {
             text = "START SCREEN HELP"
+            isAllCaps = false
+            textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.WHITE)
+            background = roundedBackground(Color.rgb(20, 139, 204), dp(13))
             setOnClickListener { startScreenHelp() }
         }
-        root.addView(start, LinearLayout.LayoutParams(-1, dp(50)).apply { topMargin = dp(8) })
+        content.addView(start, LinearLayout.LayoutParams(-1, dp(54)).apply { topMargin = dp(14) })
 
-        val statusTitle = TextView(this).apply {
-            text = "SYSTEM STATUS"
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.rgb(120, 145, 170))
-            setPadding(0, dp(24), 0, dp(8))
+        val statusCard = makeCard().apply {
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(22) }
         }
-        root.addView(statusTitle)
-
-        apiStatus = addStatusRow(root, "Gemini API key")
-        overlayStatus = addStatusRow(root, "Appear on top")
-        captureStatus = addStatusRow(root, "Entire screen")
-        notifyStatus = addStatusRow(root, "Notifications")
-
+        statusCard.addView(sectionLabel("SETUP STATUS"))
+        val statusHint = TextView(this).apply {
+            text = "Tap an item to complete its setup."
+            textSize = 12f
+            setTextColor(Color.rgb(133, 151, 173))
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        statusCard.addView(statusHint)
+        apiStatus = addStatusRow(statusCard, "Gemini API key")
+        overlayStatus = addStatusRow(statusCard, "Appear on top")
+        captureStatus = addStatusRow(statusCard, "Entire screen")
+        notifyStatus = addStatusRow(statusCard, "Notifications")
+        content.addView(statusCard)
 
         val note = TextView(this).apply {
-            text = "Tap STATUS at the top right for details. Hold the HELP bubble for 4 seconds until it turns into X, then tap it to turn Screen Help off."
+            text = "Privacy tip: the screenshot is sent to Gemini only when you tap HELP. Hold the HELP bubble for 4 seconds to switch it to X, then tap X to stop."
             textSize = 12f
-            setTextColor(Color.rgb(115, 130, 150))
-            setPadding(0, dp(18), 0, 0)
+            setLineSpacing(dp(2).toFloat(), 1.05f)
+            setTextColor(Color.rgb(115, 132, 153))
+            setPadding(dp(2), dp(16), dp(2), 0)
         }
-        root.addView(note)
+        content.addView(note)
 
-        setContentView(root)
+        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        setContentView(scroll)
     }
+
+    private fun makeCard(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        background = roundedBackground(Color.rgb(20, 29, 41), dp(16), Color.rgb(43, 59, 77))
+    }
+
+    private fun sectionLabel(value: String): TextView = TextView(this).apply {
+        text = value
+        textSize = 11f
+        letterSpacing = 0.08f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.rgb(125, 188, 220))
+    }
+
+    private fun roundedBackground(color: Int, radiusDp: Int, strokeColor: Int? = null): GradientDrawable =
+        GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeColor != null) setStroke(dp(1), strokeColor)
+        }
 
     private fun addStatusRow(root: LinearLayout, label: String): TextView {
         val row = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            setBackgroundColor(Color.rgb(16, 23, 33))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = roundedBackground(Color.rgb(13, 21, 31), dp(10))
         }
         val name = TextView(this).apply {
             text = label
-            textSize = 14f
-            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTextColor(Color.rgb(229, 236, 245))
             layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
         }
         val state = TextView(this).apply {
-            textSize = 12f
+            textSize = 10f
+            letterSpacing = 0.04f
             typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
         }
         row.addView(name)
         row.addView(state)
@@ -190,7 +238,7 @@ class MainActivity : AppCompatActivity() {
                 "Notifications" -> requestNotifications()
             }
         }
-        root.addView(row, LinearLayout.LayoutParams(-1, dp(48)).apply { bottomMargin = dp(5) })
+        root.addView(row, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(7) })
         return state
     }
 
@@ -225,15 +273,19 @@ class MainActivity : AppCompatActivity() {
         setState(captureStatus, captureOk)
         setState(notifyStatus, notifyOk)
         val ready = keyOk && overlayOk && captureOk && notifyOk
-        overallStatus.text = "Status: ●"
+        overallStatus.text = "●"
         overallStatus.setTextColor(if (ready) Color.rgb(72, 220, 145) else Color.rgb(255, 183, 77))
         // Do not start the overlay just because all permissions are ready.
         // The user explicitly starts Screen Help with the START button.
     }
 
     private fun setState(view: TextView, ok: Boolean) {
-        view.text = if (ok) "READY" else "REQUIRED"
-        view.setTextColor(if (ok) Color.rgb(72, 220, 145) else Color.rgb(255, 183, 77))
+        view.text = if (ok) "READY" else "SET UP"
+        view.setTextColor(if (ok) Color.rgb(105, 231, 170) else Color.rgb(255, 193, 92))
+        view.background = roundedBackground(
+            if (ok) Color.rgb(20, 58, 48) else Color.rgb(67, 49, 27),
+            7
+        )
     }
 
     private fun showStatusDialog() {
