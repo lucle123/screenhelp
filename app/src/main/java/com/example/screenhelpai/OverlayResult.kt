@@ -24,7 +24,7 @@ import kotlin.math.min
 /** Floating answer card. LaTeX is rendered natively; no WebView or network-loaded renderer. */
 object OverlayResult {
     private const val AUTO_DISMISS_MS = 120_000L
-    private const val STREAM_RENDER_INTERVAL_MS = 300L
+    private const val STREAM_RENDER_INTERVAL_MS = 650L
 
     private val handler = Handler(Looper.getMainLooper())
     private val dismissRunnable = Runnable { dismiss() }
@@ -134,13 +134,18 @@ object OverlayResult {
                 val latexTextSizePx = 15f * metrics.scaledDensity
                 renderer = Markwon.builder(appContext)
                     .usePlugin(MarkwonInlineParserPlugin.create())
-                    .usePlugin(JLatexMathPlugin.create(latexTextSizePx) { builder ->
-                        builder.inlinesEnabled(true)
-                        builder.blocksEnabled(true)
-                        builder.executorService(latexExecutor)
-                        builder.theme().textColor(Color.WHITE)
-                        builder.theme().blockFitCanvas(true)
-                    })
+                    .usePlugin(
+                        JLatexMathPlugin.create(
+                            latexTextSizePx,
+                            JLatexMathPlugin.BuilderConfigure { builder ->
+                                builder.inlinesEnabled(true)
+                                builder.blocksEnabled(true)
+                                builder.executorService(latexExecutor)
+                                builder.theme().textColor(Color.WHITE)
+                                builder.theme().blockFitCanvas(true)
+                            }
+                        )
+                    )
                     .build()
             }
             pendingMarkdown = message
